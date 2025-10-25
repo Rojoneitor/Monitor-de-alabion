@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Monitor de Mercado Albion Online</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+      /* Configuración de fuente y estilos globales */
+      body {
+        font-family: 'Inter', sans-serif;
+        background-color: #f9fafb; /* Color de fondo muy claro */
+      }
+      /* Clase para la animación de carga */
+      .loader-spin {
+        animation: spin 1s linear infinite;
+      }
+      @keyframes spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+      // ----------------------------------------------------------------------------------
+      // 1. IMPORTACIÓN DE HOOKS Y CONSTANTES
+      // ----------------------------------------------------------------------------------
+      const { useState, useEffect, useCallback } = React;
+
+      // Lista de ítems por defecto para la primera carga
+      const DEFAULT_ITEM_IDS = [
+        'T4_MAIN_HOLYSTAFF',
+        'T4_BAG',
+        'T4_ORE',
+        'T7_MEAL_OMELETTE_PORK', // Tortilla de Cerdo T7 - Solicitud reciente
+        'T8_BAG',
+        'T8_ORE',
+      ];
+
+      // Ciudades a monitorear
+      const CITIES = [
+        'Bridgewatch',
+        'Fort Sterling',
+        'Lymhurst',
+        'Martlock',
+        'Thetford',
+        'Caerleon',
+      ];
+
+      // El servidor actual, que funciona mejor (Europa, aunque esté caído ahora mismo)
+      const BASE_API_URL =
+        'https://west.albion-online-data.com/api/v2/stats/prices/';
+
+      // ----------------------------------------------------------------------------------
+      // 2. LÓGICA DE ALMACENAMIENTO LOCAL (localStorage)
+      // ----------------------------------------------------------------------------------
+      const LOCAL_STORAGE_KEY = 'albion_market_watchlist';
+
+      const loadWatchlist = () => {
+        try {
+          const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+          return stored ? JSON.parse(stored) : [];
+        } catch (e) {
+          console.error('Error al cargar watchlist de localStorage:', e);
+          return [];
+        }
+      };
+
+      const saveWatchlist = (watchlist) => {
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(watchlist));
+        } catch (e) {
+          console.error('Error al guardar watchlist en localStorage:', e);
+        }
+      };
+
+      // ----------------------------------------------------------------------------------
+      // 3. ICONOS SVG (Reemplazo de lucide-react para evitar problemas de entorno)
+      // ----------------------------------------------------------------------------------
+
+      // Componente base para todos los iconos
+      const Icon = ({
+        children,
+        className = '',
+        size = 20,
+        fill = 'none',
+        stroke = 'currentColor',
+        ...props
+      }) => (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill={fill}
+          stroke={stroke}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          {...props}
+        >
+          {children}
+        </svg>
+      );
+
+      const TrendingUp = (props) => (
+        <Icon {...props}>
+          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+          <polyline points="16 7 22 7 22 13" />
+        </Icon>
+      );
+      const TrendingDown = (props) => (
+        <Icon {...props}>
+          <polyline points="22 17 13.5 8.5 8.5 13.5 2 7" />
+          <polyline points="16 17 22 17 22 11" />
+        </Icon>
+      );
+      const Circle = (props) => (
+        <Icon {...props}>
+          <circle cx="12" cy="12" r="10" />
+        </Icon>
+      );
+      const Star = (props) => (
+        <Icon {...props}>
+          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+        </Icon>
+      );
+      const StarOff = (props) => (
+        <Icon {...props}>
+          <line x1="2" y1="2" x2="22" y2="22" />
+          <path d="M11.66 4.25L12 2l3.09 6.26L22 9.27l-5 4.87 1 6.83-6.18-3.32L9.5 18.5" />
+        </Icon>
+      );
+      const Search = (props) => (
+        <Icon {...props}>
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </Icon>
+      );
+      const RotateCw = (props) => (
+        <Icon {...props}>
+          <path d="M21.5 12a9 9 0 0 0-9-9 9 9 0 0 0-9 9h3a6 6 0 0 1 6-6 6 6 0 0 1 6 6z" />
+          <polyline points="17 4 21 4 21 8" />
+        </Icon>
+      );
+      const Shield = (props) => (
+        <Icon {...props}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </Icon>
+      );
+      const AlertTriangle = (props) => (
+        <Icon {...props}>
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+          <line x1="12" y1="9" x2="12" y2="13" />
+          <line x1="12" y1="17" x2="12.01" y2="17" />
+        </Icon>
+      );
+
+      // ----------------------------------------------------------------------------------
+      // 4. COMPONENTE PriceRow
+      // ----------------------------------------------------------------------------------
+
+      const PriceRow = ({ item, city, isWatched, toggleWatchlistitem }) => {
+        const currentPrice = item.prices[city]?.buy_price_max || 0;
+        const simulatedBasePrice = item.prices[city]?.simulated_base_price || 0; // Usamos un precio base simulado para la tendencia
+
+        // Lógica de Tendencia: Comparar precio actual con el precio base simulado
+        let trendIcon = <Circle size={14} className="text-gray-400" />;
+        let trendColor = 'text-gray-600';
+        let trendText = 'Estable';
+
+        if (currentPrice > simulatedBasePrice * 1.05) {
+          // Subida > 5%
+          trendIcon = <TrendingUp size={14} className="text-green-500" />;
+          trendColor = 'text-green-600 font-semibold';
+          trendText = 'Sube';
+        } else if (currentPrice < simulatedBasePrice * 0.95) {
+          // Bajada < 5%
+          trendIcon = <TrendingDown size={14} className="text-red-500" />;
+          trendColor = 'text-red-600 font-semibold';
+          trendText = 'Baja';
+        }
+
+        const rowClass = isWatched
+          ? 'bg-yellow-50 hover:bg-yellow-100'
+          : 'bg-white hover:bg-gray-50';
+
+        return (
+          <tr className={rowClass}>
+            <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
+              {city}
+            </td>
+            <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-700">
+              {currentPrice.toLocaleString('es-ES')}
+              <span className="text-xs text-gray-500 ml-1"> Plata</span>
+            </td>
+            <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-700">
+              {simulatedBasePrice.toLocaleString('es-ES')}
+            </td>
+            <td
+              className={`px-4 py-3 whitespace-nowrap text-sm ${trendColor} flex items-center`}
+            >
+              {trendIcon}
+              <span className="ml-1">{trendText}</span>
+            </td>
+            <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+              <button
+                onClick={() => toggleWatchlistitem(item.item_id)}
+                className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                title={isWatched ? 'Quitar de la lista' : 'Añadir a la lista'}
+              >
+                {isWatched ? (
+                  <Star
+                    size={18}
+                    fill="currentColor"
+                    className="text-yellow-500"
+                  />
+                ) : (
+                  <StarOff size={18} className="text-gray-400" />
+                )}
+              </button>
+            </td>
+          </tr>
+        );
+      };
+
+      // ----------------------------------------------------------------------------------
+      // 5. COMPONENTE PRINCIPAL App
+      // ----------------------------------------------------------------------------------
+
+      const App = () => {
+        // Estado para los datos de mercado, agrupados por item_id
+        const [marketData, setMarketData] = useState({});
+        const [isLoading, setIsLoading] = useState(false);
+        const [error, setError] = useState(null);
+        const [lastUpdated, setLastUpdated] = useState(null);
+
+        // Lista de seguimiento del usuario
+        const [watchlist, setWatchlist] = useState(() => loadWatchlist());
+
+        const toggleWatchlistItem = (itemId) => {
+          let newWatchlist;
+          if (watchlist.includes(itemId)) {
+            newWatchlist = watchlist.filter((id) => id !== itemId);
+          } else {
+            newWatchlist = [...watchlist, itemId];
+          }
+          setWatchlist(newWatchlist);
+          saveWatchlist(newWatchlist);
+        };
+
+        const fetchRealPrices = useCallback(
+          async (itemIdsToFetch = DEFAULT_ITEM_IDS) => {
+            if (isLoading) return;
+
+            setIsLoading(true);
+            setError(null);
+
+            const itemsString = itemIdsToFetch.join(',');
+            const citiesString = CITIES.join(',');
+
+            // Usamos el servidor de Europa, ya que el de América tiene un fallo persistente
+            const url = `${BASE_API_URL}${itemsString}/${citiesString}?all=true`;
+
+            try {
+              const response = await fetch(url);
+
+              if (!response.ok) {
+                // Manejo de error de API (404, 500, etc.)
+                throw new Error(
+                  `Error HTTP: ${response.status}. La API puede estar temporalmente caída.`
+                );
+              }
+
+              const rawData = await response.json();
+
+              // Procesar la respuesta para agrupar los datos por item_id
+              const processedData = rawData.reduce((acc, itemPrice) => {
+                const itemId = itemPrice.item_id;
+
+                // Inicializar el objeto del ítem si es la primera vez que lo vemos
+                if (!acc[itemId]) {
+                  acc[itemId] = {
+                    item_id: itemId,
+                    prices: {},
+                  };
+                }
+
+                // Asignar el precio a la ciudad correspondiente
+                // La API devuelve un array, solo tomamos el primer (y más reciente) elemento
+                const cityPrices = itemPrice.data[0];
+                if (cityPrices) {
+                  acc[itemId].prices[itemPrice.city] = {
+                    buy_price_max: cityPrices.buy_price_max,
+                    simulated_base_price: cityPrices.sell_price_min, // Usamos la venta como base para la tendencia
+                  };
+                }
+
+                return acc;
+              }, {});
+
+              setMarketData(processedData);
+              setLastUpdated(new Date());
+            } catch (err) {
+              console.error('Fallo al obtener datos de la API:', err);
+              setError(`Error al cargar los datos: ${err.message}.`);
+            } finally {
+              setIsLoading(false);
+            }
+          },
+          [isLoading]
+        );
+
+        // Efecto para la carga inicial y el auto-refresco
+        useEffect(() => {
+          // Carga inicial
+          fetchRealPrices();
+
+          // Refresco cada 60 segundos (60000ms)
+          const interval = setInterval(() => {
+            // Solo refrescamos si no hay errores persistentes de API
+            if (!error) {
+              fetchRealPrices();
+            }
+          }, 60000);
+
+          // Limpieza del intervalo
+          return () => clearInterval(interval);
+        }, [fetchRealPrices, error]);
+
+        // ----------------------------------------------------------------------------------
+        // 6. RENDERIZADO
+        // ----------------------------------------------------------------------------------
+
+        // Obtener solo los datos de los ítems en la watchlist
+        const watchlistData = Object.values(marketData).filter((item) =>
+          watchlist.includes(item.item_id)
+        );
+
+        // Identificador de usuario (Simulado/Local)
+        const userId = 'LOCAL_USER_NX3YQVK';
+
+        return (
+          <div className="container mx-auto p-4 max-w-7xl">
+            {/* ENCABEZADO */}
+            <header className="flex justify-between items-center py-4 border-b">
+              <h1 className="text-3xl font-bold text-gray-800 flex items-center">
+                <Shield
+                  size={28}
+                  className="text-yellow-500 mr-2"
+                  fill="currentColor"
+                />
+                Monitor de Mercado Albion (Local)
+              </h1>
+              <div className="text-right text-sm text-gray-600">
+                <p>
+                  ID Local: <span className="font-mono text-xs">{userId}</span>
+                </p>
+                <p className="flex items-center justify-end">
+                  Última Actualización:{' '}
+                  {lastUpdated
+                    ? lastUpdated.toLocaleTimeString('es-ES')
+                    : 'N/A'}
+                  <button
+                    onClick={() => fetchRealPrices()}
+                    className="ml-2 text-blue-500 hover:text-blue-700 p-1 rounded-full"
+                    disabled={isLoading}
+                    title="Refrescar"
+                  >
+                    <RotateCw
+                      size={16}
+                      className={isLoading ? 'loader-spin' : ''}
+                    />
+                  </button>
+                  (Refresca cada 60s)
+                </p>
+              </div>
+            </header>
+
+            {/* SECCIÓN MI LISTA DE SEGUIMIENTO */}
+            <section className="mt-6 p-6 bg-white rounded-lg shadow-md">
+              <h2 className="text-xl font-semibold text-gray-700 flex items-center mb-4">
+                <Star
+                  size={24}
+                  className="text-yellow-500 mr-2"
+                  fill="currentColor"
+                />
+                Mi Lista de Seguimiento ({watchlistData.length})
+              </h2>
+
+              {watchlistData.length === 0 ? (
+                <div className="text-center p-8 text-gray-500 bg-gray-50 rounded-md">
+                  <p className="font-medium">
+                    Tu lista de seguimiento está vacía. Agrega artículos desde
+                    la tabla de abajo.
+                  </p>
+                  <p className="text-xs mt-2">
+                    * Los datos se guardan solo en este navegador (Local
+                    Storage).
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {watchlistData.map((item) => (
+                    <div
+                      key={item.item_id}
+                      className="border p-4 rounded-md bg-white shadow-sm"
+                    >
+                      <h3 className="text-lg font-bold text-gray-800 mb-3">
+                        {item.item_id}
+                      </h3>
+                      {/* Tabla de Precios */}
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-gray-200">
+                          <thead className="bg-gray-50">
+                            <tr>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Ciudad
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Precio Actual (Venta Máx)
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Precio Base Simulado
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Tendencia
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Seguir
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-200">
+                            {CITIES.map((city) => (
+                              <PriceRow
+                                key={city}
+                                item={item}
+                                city={city}
+                                isWatched={true}
+                                toggleWatchlistitem={toggleWatchlistItem}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* SECCIÓN PRECIOS GLOBALES POR CIUDAD */}
+            <section className="mt-8 p-6 bg-white rounded-lg shadow-md">
+              <h2 className="text-xl font-semibold text-gray-700 flex items-center mb-4">
+                <Search size={24} className="text-blue-500 mr-2" />
+                Precios Globales por Ciudad
+              </h2>
+
+              {/* Mensaje de Error */}
+              {error && (
+                <div
+                  className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-4 flex items-center"
+                  role="alert"
+                >
+                  <AlertTriangle size={20} className="mr-3" />
+                  <p className="font-semibold">{error}</p>
+                </div>
+              )}
+
+              {/* Mensaje de Carga/Tabla */}
+              {isLoading && !error && Object.keys(marketData).length === 0 ? (
+                <div className="text-center p-8 text-blue-500">
+                  <RotateCw size={24} className="loader-spin mx-auto mb-2" />
+                  <p>Cargando datos del mercado...</p>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {Object.values(marketData).map((item) => (
+                    <div
+                      key={item.item_id}
+                      className="border p-4 rounded-md bg-white shadow-sm"
+                    >
+                      <h3 className="text-lg font-bold text-gray-800 mb-3">
+                        {item.item_id}
+                      </h3>
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-gray-200">
+                          <thead className="bg-gray-50">
+                            <tr>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Ciudad
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Precio Actual (Venta Máx)
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Precio Base Simulado
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Tendencia
+                              </th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Seguir
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-200">
+                            {CITIES.map((city) => (
+                              <PriceRow
+                                key={city}
+                                item={item}
+                                city={city}
+                                isWatched={watchlist.includes(item.item_id)}
+                                toggleWatchlistitem={toggleWatchlistItem}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        );
+      };
+
+      // Montar la aplicación React en el DOM
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
